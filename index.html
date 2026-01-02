@@ -1,0 +1,599 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>我的週計畫 Planner - PNG 長圖版</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <!-- 引入 Excel 處理庫與截圖庫 -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
+    <style>
+        :root { -webkit-tap-highlight-color: transparent; }
+        /* 強制方格設計 */
+        * { border-radius: 0 !important; box-sizing: border-box; }
+        body {
+            font-family: 'Noto Sans TC', sans-serif;
+            background-color: #f1f5f9;
+            color: #0f172a;
+            overflow-x: hidden;
+            -webkit-overflow-scrolling: touch;
+            padding-top: env(safe-area-inset-top);
+        }
+        .no-select { user-select: none; -webkit-user-select: none; }
+        .weekly-grid {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 1px;
+            background-color: #cbd5e1;
+            border: 1px solid #cbd5e1;
+            width: 100%;
+        }
+        .day-card {
+            min-height: 420px;
+            display: flex;
+            flex-direction: column;
+            background: white;
+            padding: 0;
+            overflow: hidden;
+        }
+        .day-card.full-width { grid-column: span 2; }
+        
+        .day-header {
+            padding: 12px 8px;
+            border-bottom: 1px solid #e2e8f0;
+            background: #fff;
+        }
+
+        /* 分類區塊樣式 */
+        .category-block {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            border-bottom: 1px solid rgba(0,0,0,0.05);
+        }
+        .cat-家庭 { background-color: #fff1f2; }
+        .cat-職場 { background-color: #eff6ff; }
+        .cat-個人 { background-color: #fefce8; }
+
+        .category-label {
+            padding: 4px 8px;
+            font-size: 10px;
+            font-weight: 900;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            border-bottom: 1px solid rgba(0,0,0,0.05);
+            opacity: 0.7;
+        }
+        .cat-家庭 .category-label { color: #be123c; }
+        .cat-職場 .category-label { color: #1d4ed8; }
+        .cat-個人 .category-label { color: #a16207; }
+
+        .date-highlight {
+            background-color: #4f46e5;
+            color: white !important;
+            padding: 2px 8px;
+            font-weight: bold;
+        }
+        
+        .task-item {
+            display: flex;
+            align-items: flex-start;
+            gap: 6px;
+            padding: 10px 8px;
+            font-size: 0.9rem;
+            background: transparent;
+            border-bottom: 1px solid rgba(0,0,0,0.03);
+            cursor: pointer;
+        }
+        .task-item:active { background-color: rgba(0,0,0,0.08); }
+        
+        .task-text { word-break: break-all; overflow-wrap: break-word; white-space: pre-wrap; line-height: 1.4; flex: 1; min-width: 0; }
+        .task-text.completed {
+            text-decoration: none !important;
+            color: #94a3b8;
+            font-weight: 400;
+        }
+        
+        /* 彈窗樣式 */
+        .modal-overlay {
+            position: fixed; inset: 0; 
+            z-index: 2000;
+            background: rgba(0, 0, 0, 0.5);
+            backdrop-filter: blur(4px);
+            display: none;
+            align-items: center; justify-content: center;
+            padding: 15px;
+        }
+        .modal-overlay.show { opacity: 1; visibility: visible; }
+        
+        .action-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: #e2e8f0; }
+        
+        .move-day-grid {
+            display: grid;
+            grid-template-columns: repeat(7, 1fr);
+            gap: 1px;
+            background-color: #e2e8f0;
+            border-top: 1px solid #e2e8f0;
+        }
+        .move-day-btn { background: white; padding: 10px 0; font-size: 11px; font-weight: bold; text-align: center; color: #64748b; }
+        .move-day-btn.active { background: #4f46e5; color: white; }
+
+        .shift-badge {
+            font-size: 13px;
+            padding: 4px 8px;
+            border: 1px solid #e2e8f0;
+            cursor: pointer;
+            font-weight: 700;
+            min-width: 52px;
+            text-align: center;
+            line-height: 1;
+        }
+        .shift-早班 { background-color: #fef08a; color: #854d0e; border-color: #facc15; }
+        .shift-長早 { background-color: #fed7aa; color: #9a3412; border-color: #fb923c; }
+        .shift-中班 { background-color: #fecaca; color: #991b1b; border-color: #f87171; }
+        .shift-放假 { background-color: #bbf7d0; color: #166534; border-color: #4ade80; }
+        .shift-大夜 { background-color: #e0e7ff; color: #3730a3; border-color: #818cf8; }
+        .shift-小夜 { background-color: #bfdbfe; color: #1e40af; border-color: #60a5fa; }
+        .shift-未定 { background-color: #f8fafc; color: #94a3b8; }
+
+        input[type="text"] { font-size: 16px !important; border: 1px solid rgba(0,0,0,0.1); -webkit-appearance: none; min-width: 0; }
+        
+        #toast {
+            position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+            background: #1e293b; color: white; padding: 10px 20px;
+            font-size: 12px; z-index: 3000; display: none;
+            box-shadow: 4px 4px 0px rgba(0,0,0,0.1);
+            text-align: center; width: 80%; max-width: 300px;
+        }
+        
+        .checkbox-inner {
+            display: flex; align-items: center; justify-content: center;
+            width: 100%; height: 100%;
+        }
+
+        /* --- 導出長圖專用樣式 --- */
+        .export-mode nav,
+        .export-mode #status-bar,
+        .export-mode #chart-section,
+        .export-mode .quick-input-area,
+        .export-mode .mt-8,
+        .export-mode footer {
+            display: none !important;
+        }
+        .export-mode .day-card {
+            min-height: 0 !important;
+        }
+    </style>
+</head>
+<body class="pb-10">
+
+    <!-- 導覽列 -->
+    <nav class="sticky top-0 z-40 bg-white border-b border-slate-300 px-4 h-14 flex items-center justify-between shadow-sm no-select">
+        <div class="flex items-center gap-2">
+            <div class="w-6 h-6 bg-slate-800 text-white flex items-center justify-center font-bold text-xs">W</div>
+            <span class="font-bold text-xs tracking-tighter uppercase">Weekly</span>
+        </div>
+        <div class="flex items-center gap-1">
+            <button onclick="changeWeek(-7)" class="p-2 text-slate-400"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M15 19l-7-7 7-7" stroke-width="2.5"/></svg></button>
+            <span id="week-display" class="text-[11px] font-bold w-24 text-center cursor-pointer" onclick="openCalendar()">載入中...</span>
+            <button onclick="changeWeek(7)" class="p-2 text-slate-400"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" stroke-width="2.5"/></svg></button>
+        </div>
+        <div class="flex gap-1">
+            <button onclick="toggleChart()" class="p-2 text-slate-300"><svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M7 12l3-3 3 3 4-4M8 21l4-4 4 4M3 4h18M4 4h16v12a1 1 0 01-1 1H5a1 1 0 01-1-1V4z" stroke-width="2"/></svg></button>
+            <button onclick="openDayDetail(new Date())" class="bg-slate-800 text-white text-[10px] px-2 py-1 font-bold">今日</button>
+        </div>
+    </nav>
+
+    <main class="p-2 max-w-5xl mx-auto" id="main-container">
+        <div id="status-bar" class="mb-2 px-2 flex justify-between text-[9px] text-slate-400 font-bold uppercase tracking-widest no-select">
+            <span id="status-text">雲端: 自動同步中</span>
+            <span id="user-id"></span>
+        </div>
+
+        <div id="chart-section" class="overflow-hidden max-h-0 transition-all duration-300 mb-2 no-select">
+            <div class="bg-white p-2 border border-slate-200 h-[220px]"><canvas id="weeklyChart"></canvas></div>
+        </div>
+        
+        <div class="weekly-grid" id="grid-container"></div>
+
+        <!-- 操作區 -->
+        <div class="mt-8 px-2 space-y-2 no-select">
+            <div class="grid grid-cols-2 gap-1">
+                <button onclick="exportToExcel()" class="py-4 bg-white border border-slate-300 text-[11px] font-bold uppercase tracking-wider text-indigo-600 active:bg-slate-50">儲存 EXCEL</button>
+                <button onclick="triggerFileImport()" class="py-4 bg-white border border-slate-300 text-[11px] font-bold uppercase tracking-wider text-indigo-600 active:bg-slate-50">插入 EXCEL</button>
+            </div>
+            
+            <button onclick="exportToPNG()" class="w-full py-4 bg-indigo-600 text-white border border-indigo-700 text-[11px] font-bold uppercase tracking-widest active:bg-indigo-700 shadow-sm flex items-center justify-center gap-2">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" stroke-width="2"/></svg>
+                輸出長圖片 (PNG)
+            </button>
+            
+            <input type="file" id="file-upload" style="display:none">
+            <button onclick="clearWeek()" class="w-full py-3 bg-white border border-slate-200 text-[10px] font-bold text-red-300 uppercase tracking-widest">清空本週所有事項</button>
+        </div>
+    </main>
+
+    <div id="toast">訊息提示</div>
+
+    <!-- 任務管理彈窗 -->
+    <div id="modal-task-action" class="modal-overlay" onclick="if(event.target==this) closeModals()">
+        <div class="bg-white w-full max-w-xs border border-slate-400 shadow-2xl overflow-hidden">
+            <div class="p-4 bg-slate-50 border-b">
+                <input type="text" id="action-task-input" class="w-full bg-white border border-slate-300 px-3 py-3 text-sm focus:outline-none focus:border-indigo-500 font-bold">
+            </div>
+            <div class="px-4 py-2 bg-white">
+                <span class="text-[9px] font-bold text-slate-400 uppercase block mb-1">更改分類</span>
+                <div class="grid grid-cols-3 gap-1">
+                    <button onclick="changeTaskCategory('家庭')" class="py-2 border text-[10px] font-bold text-slate-600" id="cat-btn-家庭">家庭</button>
+                    <button onclick="changeTaskCategory('職場')" class="py-2 border text-[10px] font-bold text-slate-600" id="cat-btn-職場">職場</button>
+                    <button onclick="changeTaskCategory('個人')" class="py-2 border text-[10px] font-bold text-slate-600" id="cat-btn-個人">個人</button>
+                </div>
+            </div>
+            <div class="px-4 py-2 bg-slate-50">
+                <span class="text-[9px] font-bold text-slate-400 uppercase block mb-1">移動至其他日子</span>
+                <div id="move-day-container" class="move-day-grid"></div>
+            </div>
+            <div class="action-grid no-select">
+                <button onclick="executeAction('up')" class="bg-white p-4 flex flex-col items-center gap-1 active:bg-slate-100"><svg class="w-5 h-5 text-indigo-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M5 13l7-7 7 7" stroke-width="2.5"/></svg><span class="text-[9px] font-bold uppercase">上移</span></button>
+                <button onclick="executeAction('down')" class="bg-white p-4 flex flex-col items-center gap-1 active:bg-slate-100"><svg class="w-5 h-5 text-indigo-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M19 11l-7 7-7-7" stroke-width="2.5"/></svg><span class="text-[9px] font-bold uppercase">下移</span></button>
+                <button onclick="executeAction('duplicate')" class="bg-white p-4 flex flex-col items-center gap-1 active:bg-slate-100"><svg class="w-5 h-5 text-indigo-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M8 7v8a2 2 0 002 2h6M8 7V5a2 2 0 012-2h4.586a1 1 0 01.707.293l4.414 4.414a1 1 0 01.293.707V15a2 2 0 01-2 2h-2M8 7H6a2 2 0 00-2 2v10a2 2 0 002 2h8a2 2 0 002-2v-2" stroke-width="2"/></svg><span class="text-[9px] font-bold uppercase">複製</span></button>
+                <button onclick="executeAction('delete')" class="bg-white p-4 flex flex-col items-center gap-1 active:bg-red-50 text-red-500"><svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" stroke-width="2"/></svg><span class="text-[9px] font-bold uppercase">刪除</span></button>
+            </div>
+            <div class="p-2 flex gap-1 bg-slate-100">
+                <button onclick="closeModals()" class="flex-1 py-3 bg-white text-slate-400 text-xs font-bold uppercase">Cancel</button>
+                <button onclick="executeAction('save')" class="flex-1 py-3 bg-slate-800 text-white text-xs font-bold uppercase">Save</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 詳情、班別、月曆彈窗 -->
+    <div id="modal-day" class="modal-overlay" onclick="if(event.target==this) closeModals()">
+        <div class="bg-white w-full max-w-md border border-slate-400 shadow-2xl flex flex-col max-h-[90vh] overflow-hidden">
+            <div class="p-3 border-b flex justify-between items-center bg-white no-select">
+                <button onclick="changeDetailDay(-1)" class="p-2 text-slate-300"><svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M15 19l-7-7 7-7" stroke-width="2.5"/></svg></button>
+                <div class="text-center"><div id="detail-date" class="font-bold text-sm"></div><div id="detail-weekday" class="text-indigo-600 text-[10px] font-bold"></div></div>
+                <button onclick="changeDetailDay(1)" class="p-2 text-slate-300"><svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" stroke-width="2.5"/></svg></button>
+            </div>
+            <div id="detail-tri-container" class="flex-1 overflow-y-auto bg-slate-50 flex flex-col"></div>
+            <button onclick="closeModals()" class="w-full py-4 bg-slate-800 text-white text-xs font-bold uppercase tracking-widest">關閉詳情</button>
+        </div>
+    </div>
+
+    <div id="modal-shift-picker" class="modal-overlay" onclick="if(event.target==this) closeModals()">
+        <div class="bg-white w-full max-w-xs border border-slate-400 shadow-2xl overflow-hidden">
+            <div class="p-4 bg-slate-50 border-b"><span class="text-[10px] font-bold text-slate-400 uppercase tracking-widest block">選擇班別</span></div>
+            <div id="shift-options" class="grid grid-cols-2 gap-1 bg-slate-100 p-1"></div>
+            <button onclick="closeModals()" class="w-full py-4 bg-white text-slate-400 text-xs font-bold border-t">取消</button>
+        </div>
+    </div>
+
+    <div id="modal-calendar" class="modal-overlay" onclick="if(event.target==this) closeModals()">
+        <div class="bg-white w-full max-w-xs p-4 shadow-2xl border border-slate-300 text-center">
+            <div id="cal-header" class="flex justify-between items-center mb-4 font-bold text-xs uppercase tracking-widest"></div>
+            <div id="cal-days" class="grid grid-cols-7 gap-px bg-slate-200 border border-slate-200 text-[10px]"></div>
+            <button onclick="closeModals()" class="mt-4 w-full py-3 bg-slate-800 text-white text-xs font-bold uppercase">Close</button>
+        </div>
+    </div>
+
+    <!-- Firebase 模組 -->
+    <script type="module">
+        import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js';
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js';
+        import { getFirestore, doc, setDoc, getDoc } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js';
+
+        const firebaseConfig = JSON.parse(__firebase_config);
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'weekly-app-v12-fixed';
+
+        let user = null;
+
+        onAuthStateChanged(auth, async (u) => {
+            user = u;
+            if (user) {
+                document.getElementById('user-id').innerText = `ID: ${user.uid.slice(0,6)}`;
+                try {
+                    const docRef = doc(db, 'artifacts', appId, 'users', user.uid, 'taskData', 'v3');
+                    const snap = await getDoc(docRef);
+                    if (snap.exists()) {
+                        const data = JSON.parse(snap.data().payload);
+                        window.tasks = data.tasks || [];
+                        window.shifts = data.shifts || {};
+                        window.save(false);
+                    }
+                } catch(e) {}
+            } else {
+                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                    await signInWithCustomToken(auth, __initial_auth_token);
+                } else {
+                    await signInAnonymously(auth);
+                }
+            }
+        });
+
+        window.syncDataToCloud = async () => {
+            if (!user) return;
+            try {
+                const docRef = doc(db, 'artifacts', appId, 'users', user.uid, 'taskData', 'v3');
+                await setDoc(docRef, {
+                    payload: JSON.stringify({ tasks: window.tasks, shifts: window.shifts }),
+                    ts: Date.now()
+                });
+                const st = document.getElementById('status-text');
+                if(st) {
+                    st.innerText = '雲端: 已同步';
+                    setTimeout(() => { if(document.getElementById('status-text')) st.innerText = '雲端: 自動同步中'; }, 2000);
+                }
+            } catch (err) { console.error("Sync Error:", err); }
+        };
+    </script>
+
+    <script>
+        window.tasks = JSON.parse(localStorage.getItem('tasks_v11_final')) || [];
+        window.shifts = JSON.parse(localStorage.getItem('shifts_v11_final')) || {};
+        
+        let viewDate = new Date();
+        let calDate = new Date();
+        let detailDate = new Date();
+        let currentEditingTaskId = null;
+        let chart = null;
+
+        const categories = ['家庭', '職場', '個人'];
+        const dayKeys = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+        const dayLabels = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
+        const dayShorts = ['日', '一', '二', '三', '四', '五', '六'];
+        const gridOrder = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+        const shiftTypes = ['早班', '長早', '中班', '大夜', '小夜', '放假', '未定'];
+        const checkIcon = `<div class="checkbox-inner"><svg class="w-3 h-3 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M5 13l4 4L19 7"/></svg></div>`;
+
+        window.onload = () => {
+            render(); updateChart();
+            document.getElementById('file-upload').addEventListener('change', handleFileImport);
+        };
+
+        function save(triggerCloud = true) {
+            localStorage.setItem('tasks_v11_final', JSON.stringify(window.tasks));
+            localStorage.setItem('shifts_v11_final', JSON.stringify(window.shifts));
+            render(); 
+            if(document.getElementById('modal-day').style.display === 'flex') renderDayDetail();
+            updateChart();
+            if (triggerCloud && typeof window.syncDataToCloud === 'function') window.syncDataToCloud();
+        }
+        window.save = save;
+
+        function render() {
+            const monday = getMonday(viewDate);
+            const weekKey = getWeekKey(viewDate);
+            const todayStr = new Date().toDateString();
+            const sunday = new Date(monday.getTime() + 6*24*60*60*1000);
+            document.getElementById('week-display').innerText = `${monday.getMonth()+1}/${monday.getDate()} - ${sunday.getMonth()+1}/${sunday.getDate()}`;
+            const container = document.getElementById('grid-container');
+            container.innerHTML = '';
+            gridOrder.forEach((id) => {
+                const dayIdx = dayKeys.indexOf(id);
+                const curDate = new Date(monday); curDate.setDate(monday.getDate() + (dayIdx === 0 ? 6 : dayIdx - 1));
+                const isToday = curDate.toDateString() === todayStr;
+                const shiftKey = `${weekKey}_${id}`;
+                const currentShift = window.shifts[shiftKey] || '未定';
+                const card = document.createElement('div');
+                card.className = `day-card ${id === 'Sun' ? 'full-width' : ''}`;
+                let headerHtml = `<div class="day-header flex justify-between items-center no-select"><div class="flex items-center gap-1.5 cursor-pointer" onclick="openDayDetail(new Date('${curDate.toISOString()}'))"><span class="text-[14px] font-bold ${id === 'Sun' ? 'text-rose-500' : 'text-slate-600'} uppercase">${dayLabels[dayIdx]}</span><span class="text-[14px] font-bold ${isToday ? 'date-highlight' : 'text-slate-400'}">${curDate.getMonth()+1}/${curDate.getDate()}</span></div><div class="shift-badge shift-${currentShift}" onclick="openShiftPicker('${id}', '${weekKey}')">${currentShift}</div></div>`;
+                let categoriesHtml = categories.map(cat => {
+                    const dayTasks = window.tasks.filter(t => t.weekKey === weekKey && t.day === id && t.category === cat);
+                    const sorted = dayTasks.sort((a,b) => (a.completed === b.completed) ? (a.order - b.order) : (a.completed ? 1 : -1));
+                    const tasksHtml = sorted.map(t => `<div class="task-item" onclick="openTaskAction(${t.id})"><div onclick="event.stopPropagation(); toggleTask(${t.id})" class="w-4 h-4 border border-slate-300 mt-0.5 flex-shrink-0 ${t.completed ? 'bg-indigo-600 border-indigo-600' : 'bg-white'}">${t.completed ? checkIcon : ''}</div><span class="task-text ${t.completed ? 'completed' : 'font-bold'}">${escapeHtml(t.text)}</span></div>`).join('');
+                    return `<div class="category-block cat-${cat}"><div class="category-label no-select">${cat}</div><div class="flex-1 min-h-[30px]">${tasksHtml}</div><div class="p-1 border-t border-black/5 flex gap-px quick-input-area"><input type="text" id="input-${id}-${cat}" placeholder="+ ${cat}" class="flex-1 text-[11px] px-2 py-2 bg-white/50 border-none outline-none"><button onclick="executeQuickAdd('${id}', '${weekKey}', '${cat}')" class="bg-black/5 text-slate-600 px-3 py-2 text-xs font-bold active:bg-black/10">+</button></div></div>`;
+                }).join('');
+                card.innerHTML = headerHtml + categoriesHtml;
+                container.appendChild(card);
+            });
+        }
+
+        // --- PNG 長圖導出功能 ---
+        function exportToPNG() {
+            document.body.classList.add('export-mode'); 
+            showToast("正在生成長圖片，請稍候...");
+            setTimeout(() => {
+                html2canvas(document.getElementById('main-container'), {
+                    scale: 2, 
+                    useCORS: true,
+                    backgroundColor: '#f1f5f9',
+                    logging: false,
+                    windowWidth: document.getElementById('main-container').scrollWidth,
+                    windowHeight: document.getElementById('main-container').scrollHeight
+                }).then(canvas => {
+                    const link = document.createElement('a');
+                    const weekText = document.getElementById('week-display').innerText.replace(/ /g, '');
+                    link.download = `週計畫_${weekText}.png`;
+                    link.href = canvas.toDataURL('image/png');
+                    link.click();
+                    document.body.classList.remove('export-mode');
+                    showToast("PNG 長圖輸出成功！");
+                }).catch(err => {
+                    document.body.classList.remove('export-mode');
+                    showToast("圖片生成失敗");
+                });
+            }, 300);
+        }
+
+        // --- 其餘邏輯 ---
+        function executeQuickAdd(day, weekKey, category, fromDetail = false) {
+            const inputId = fromDetail ? `detail-input-${day}-${category}` : `input-${day}-${category}`;
+            const input = document.getElementById(inputId);
+            const val = input.value.trim();
+            if(!val) return;
+            window.tasks.push({ id: Date.now(), text: val, completed: false, day, weekKey, category, order: Date.now() });
+            input.value = ''; save();
+        }
+        function openDayDetail(date) { detailDate = date; document.getElementById('modal-day').style.display = 'flex'; renderDayDetail(); }
+        function renderDayDetail() {
+            const weekKey = getWeekKey(detailDate); const dayId = dayKeys[detailDate.getDay()];
+            document.getElementById('detail-date').innerText = detailDate.toLocaleDateString('zh-TW', { month: 'long', day: 'numeric', year: 'numeric' });
+            document.getElementById('detail-weekday').innerText = dayLabels[detailDate.getDay()];
+            const container = document.getElementById('detail-tri-container');
+            container.innerHTML = categories.map(cat => {
+                const dayTasks = window.tasks.filter(t => t.weekKey === weekKey && t.day === dayId && t.category === cat);
+                const sorted = dayTasks.sort((a,b) => (a.completed === b.completed) ? (a.order - b.order) : (a.completed ? 1 : -1));
+                const itemsHtml = sorted.map(t => `<div class="task-item" onclick="openTaskAction(${t.id})"><div onclick="event.stopPropagation(); toggleTask(${t.id})" class="w-4 h-4 border border-slate-400 mt-0.5 flex-shrink-0 ${t.completed ? 'bg-indigo-600 border-indigo-600' : 'bg-white'}">${t.completed ? checkIcon : ''}</div><span class="task-text ${t.completed ? 'completed' : 'font-bold'}">${escapeHtml(t.text)}</span></div>`).join('');
+                return `<div class="category-block cat-${cat} border-b border-slate-200"><div class="category-label">${cat} 詳情</div><div class="flex-1">${itemsHtml || '<div class="py-4 text-center text-[10px] text-slate-400 uppercase">Empty</div>'}</div></div>`;
+            }).join('');
+        }
+        function changeDetailDay(offset) { detailDate.setDate(detailDate.getDate() + offset); renderDayDetail(); }
+        
+        function openTaskAction(id) {
+            currentEditingTaskId = id; const task = window.tasks.find(t => t.id === id); if (!task) return;
+            document.getElementById('action-task-input').value = task.text;
+            categories.forEach(cat => {
+                const btn = document.getElementById(`cat-btn-${cat}`);
+                if (task.category === cat) { btn.classList.add('bg-indigo-600', 'text-white', 'border-indigo-600'); btn.classList.remove('text-slate-600'); }
+                else { btn.classList.remove('bg-indigo-600', 'text-white', 'border-indigo-600'); btn.classList.add('text-slate-600'); }
+            });
+            const moveContainer = document.getElementById('move-day-container'); moveContainer.innerHTML = '';
+            gridOrder.forEach(dayId => {
+                const btn = document.createElement('button'); btn.className = `move-day-btn ${task.day === dayId ? 'active' : ''}`; btn.innerText = dayShorts[dayKeys.indexOf(dayId)];
+                btn.onclick = () => { task.day = dayId; save(); closeModals(); }; moveContainer.appendChild(btn);
+            });
+            document.getElementById('modal-task-action').style.display = 'flex';
+        }
+        function changeTaskCategory(newCat) { const id = currentEditingTaskId; if (!id) return; const task = window.tasks.find(t => t.id === id); if (task) { task.category = newCat; save(); closeModals(); } }
+        function executeAction(type) {
+            const id = currentEditingTaskId; if (!id) return; const task = window.tasks.find(t => t.id === id);
+            switch(type) {
+                case 'save': const nt = document.getElementById('action-task-input').value.trim(); if(nt) window.tasks = window.tasks.map(t => t.id === id ? {...t, text: nt} : t); save(); closeModals(); break;
+                case 'duplicate': window.tasks.push({...task, id: Date.now(), order: task.order + 0.1}); save(); closeModals(); break;
+                case 'delete': if(confirm("確定刪除？")) { window.tasks = window.tasks.filter(t => t.id !== id); save(); closeModals(); } break;
+                case 'up': moveInList(id, -1); break;
+                case 'down': moveInList(id, 1); break;
+            }
+        }
+        function moveInList(id, dir) {
+            const task = window.tasks.find(t => t.id === id);
+            const list = window.tasks.filter(t => t.weekKey === task.weekKey && t.day === task.day && t.category === task.category && t.completed === task.completed).sort((a,b)=>a.order-b.order);
+            const idx = list.findIndex(t => t.id === id); const target = idx + dir;
+            if(target >= 0 && target < list.length) { const tmp = list[idx].order; list[idx].order = list[target].order; list[target].order = tmp; save(); }
+        }
+        function openShiftPicker(dayId, weekKey) {
+            const container = document.getElementById('shift-options'); container.innerHTML = '';
+            shiftTypes.forEach(type => {
+                const btn = document.createElement('button'); btn.className = `bg-white p-4 text-sm font-bold border border-transparent active:border-indigo-500 shift-${type}`;
+                btn.innerText = type; btn.onclick = () => { window.shifts[`${weekKey}_${dayId}`] = type; save(); closeModals(); };
+                container.appendChild(btn);
+            });
+            document.getElementById('modal-shift-picker').style.display = 'flex';
+        }
+        function getMonday(d) { d = new Date(d); const day = d.getDay(); return new Date(d.setDate(d.getDate() - day + (day === 0 ? -6 : 1))); }
+        function getWeekKey(date) { return getMonday(date).toISOString().split('T')[0]; }
+        function changeWeek(d) { viewDate.setDate(viewDate.getDate() + d); render(); }
+        function goToday() { viewDate = new Date(); render(); }
+        function toggleTask(id) { window.tasks = window.tasks.map(t => t.id === id ? {...t, completed: !t.completed} : t); save(); }
+        function closeModals() { document.querySelectorAll('.modal-overlay').forEach(m => m.style.display = 'none'); currentEditingTaskId = null; }
+        
+        function toggleChart() { const s = document.getElementById('chart-section'); s.style.maxHeight = s.style.maxHeight === '300px' ? '0' : '300px'; }
+        function escapeHtml(t) { const d = document.createElement('div'); d.innerText = t; return d.innerHTML; }
+        function showToast(msg) { const t = document.getElementById('toast'); if(!t) return; t.innerText = msg; t.style.display = 'block'; setTimeout(() => { if(t) t.style.display = 'none'; }, 3000); }
+        
+        function openCalendar() { calDate = new Date(viewDate); document.getElementById('modal-calendar').style.display = 'flex'; renderCalendar(); }
+        function renderCalendar() {
+            const y = calDate.getFullYear(); const m = calDate.getMonth();
+            document.getElementById('cal-header').innerHTML = `<button onclick="moveCalMonth(-1)">PREV</button><span>${y} / ${m+1}</span><button onclick="moveCalMonth(1)">NEXT</button>`;
+            const grid = document.getElementById('cal-days'); grid.innerHTML = '';
+            const first = new Date(y, m, 1).getDay(); const last = new Date(y, m+1, 0).getDate();
+            for(let i=0; i<first; i++) grid.appendChild(document.createElement('div'));
+            for(let i=1; i<=last; i++) {
+                const cell = document.createElement('div'); const isSel = new Date(y,m,i).toDateString() === viewDate.toDateString();
+                cell.className = `h-10 flex items-center justify-center cursor-pointer ${isSel ? 'bg-indigo-600 text-white' : 'bg-white text-slate-600'}`;
+                cell.innerText = i; cell.onclick = () => { viewDate = new Date(y, m, i); closeModals(); render(); };
+                grid.appendChild(cell);
+            }
+        }
+        function moveCalMonth(offset) { calDate.setMonth(calDate.getMonth() + offset); renderCalendar(); }
+
+        function exportToExcel() {
+            const data = window.tasks.map(t => ({ "週一日期": t.weekKey, "星期": t.day, "班別": window.shifts[`${t.weekKey}_${t.day}`] || "未定", "分類": t.category, "內容": t.text, "是否完成": t.completed ? "已完成" : "未完成", "排序": t.order }));
+            const ws = XLSX.utils.json_to_sheet(data);
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, "WeeklyPlanner");
+            XLSX.writeFile(wb, `Weekly_Planner_${new Date().toISOString().slice(0,10)}.xlsx`);
+        }
+
+        async function handleFileImport(event) {
+            const input = event.target;
+            const file = input.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                try {
+                    const data = new Uint8Array(e.target.result);
+                    const workbook = XLSX.read(data, { type: 'array' });
+                    const sheet = workbook.Sheets[workbook.SheetNames[0]];
+                    const json = XLSX.utils.sheet_to_json(sheet);
+                    
+                    const newTasks = [];
+                    const newShifts = {...window.shifts};
+
+                    json.forEach((row, i) => {
+                        const wk = String(row.週一日期 || row.WeekKey || '');
+                        const dy = String(row.星期 || row.Day || '');
+                        if(wk && dy && row.班別) newShifts[`${wk}_${dy}`] = row.班別;
+                        if(row.內容 && row.內容 !== "(僅紀錄班別)") {
+                            newTasks.push({ id: Date.now() + i, weekKey: wk, day: dy, category: String(row.分類 || '個人'), text: String(row.內容), completed: String(row.是否完成).includes("已完成"), order: parseFloat(row.排序 || Date.now()) });
+                        }
+                    });
+
+                    if (confirm("讀取成功，要覆蓋資料嗎？")) { 
+                        window.tasks = newTasks; 
+                        window.shifts = newShifts; 
+                    } else {
+                        window.tasks = [...window.tasks, ...newTasks];
+                        window.shifts = {...window.shifts, ...newShifts};
+                    }
+                    save();
+                } catch (err) { 
+                    showToast("讀取失敗"); 
+                } finally {
+                    input.value = ''; // 關鍵：導入完畢後立即清空檔案路徑
+                }
+            };
+            reader.readAsArrayBuffer(file);
+        }
+
+        function triggerFileImport() { 
+            const input = document.getElementById('file-upload');
+            input.value = ''; // 關鍵：點擊觸發前先清空一次
+            input.click(); 
+        }
+
+        function clearWeek() { 
+            if(confirm('確定要清空本週所有計畫與班表嗎？')){ 
+                const weekKey = getWeekKey(viewDate);
+                window.tasks = window.tasks.filter(t => t.weekKey !== weekKey);
+                gridOrder.forEach(dayId => { delete window.shifts[`${weekKey}_${dayId}`]; });
+                save(); 
+                showToast("本週資料已清空");
+            } 
+        }
+        
+        function updateChart() {
+            const canvas = document.getElementById('weeklyChart'); if(!canvas) return;
+            const weekKeys = []; for(let i=4; i>=0; i--) { const d = new Date(); d.setDate(d.getDate() - (i*7)); weekKeys.push(getWeekKey(d)); }
+            const dataT = weekKeys.map(k => window.tasks.filter(t => t.weekKey === k).length);
+            const dataD = weekKeys.map(k => window.tasks.filter(t => t.weekKey === k && t.completed).length);
+            if(chart) chart.destroy();
+            chart = new Chart(canvas, {
+                type: 'line',
+                data: {
+                    labels: weekKeys.map(k => k.slice(5)),
+                    datasets: [{ label: 'Total', data: dataT, borderColor: '#cbd5e1', tension: 0.1, fill: false, pointRadius: 0 }, { label: 'Done', data: dataD, borderColor: '#4f46e5', tension: 0.1, fill: true, backgroundColor: 'rgba(79, 70, 229, 0.05)', pointRadius: 3 }]
+                },
+                options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true, ticks: { stepSize: 1, font: { size: 8 } } }, x: { ticks: { font: { size: 8 } } } } }
+            });
+        }
+    </script>
+</body>
+</html>
+
